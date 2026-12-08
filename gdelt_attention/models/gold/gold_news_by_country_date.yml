@@ -1,0 +1,29 @@
+version: 2
+
+models:
+  - name: gold_news_by_country_date
+    description: >
+      Daily per-country news pulse, stored as additive components. Derive averages and
+      shares downstream as sum(component) / sum(denominator).
+    columns:
+      - name: country
+        tests: [not_null]
+      - name: event_date
+        tests: [not_null]
+      - name: events
+        tests: [not_null]
+      - name: tone_sum
+        tests: [not_null]
+      - name: goldstein_sum
+        description: Sum of non-NULL Goldstein scores; divide by goldstein_events.
+      - name: goldstein_events
+        description: Events with a non-NULL Goldstein score.
+        tests: [not_null]
+      - name: verbal_cooperation_events
+        tests: [not_null]
+      - name: material_cooperation_events
+        tests: [not_null]
+      - name: verbal_conflict_events
+        tests: [not_null]
+      - name: material_conflict_events
+        tests: [not_null]
