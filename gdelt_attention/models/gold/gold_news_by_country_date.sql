@@ -16,6 +16,8 @@ SELECT
     -- additive components
     SUM(e.avg_tone) AS tone_sum,
     SUM(e.goldstein_scale) AS goldstein_sum,
+    -- goldstein_scale is NULL for a few events, so its average needs its own denominator
+    COUNT(e.goldstein_scale) AS goldstein_events,
     COUNTIF(e.quad_class = 1) AS verbal_cooperation_events,
     COUNTIF(e.quad_class = 2) AS material_cooperation_events,
     COUNTIF(e.quad_class = 3) AS verbal_conflict_events,

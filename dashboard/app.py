@@ -11,14 +11,17 @@ METRIC_LABELS = {
     "pct_material_conflict": "Material conflict (% of events)",
 }
 
-# Per-event averages/shares: combining several days must weight each day by its event count.
-WEIGHTED_METRICS = [
-    "avg_tone",
-    "avg_goldstein",
-    "pct_verbal_cooperation",
-    "pct_material_cooperation",
-    "pct_verbal_conflict",
-    "pct_material_conflict",
+# Additive per-country-day columns stored in the gold table. Sum these across any grouping
+# (countries, days, rolling windows) first, then derive the ratios with `derive_metrics`.
+COMPONENTS = [
+    "events",
+    "tone_sum",
+    "goldstein_sum",
+    "goldstein_events",  # events with a non-NULL Goldstein score: the denominator for avg_goldstein
+    "verbal_cooperation_events",
+    "material_cooperation_events",
+    "verbal_conflict_events",
+    "material_conflict_events",
 ]
 
 QUAD_CLASS_LABELS = {
@@ -29,29 +32,34 @@ QUAD_CLASS_LABELS = {
 }
 
 
-def weighted_mean(frame, col):
-    return (frame[col] * frame["events"]).sum() / frame["events"].sum()
-
-
-def combine_countries(frame):
-    """One row per date across all countries in `frame`: summed events, event-weighted metrics."""
-    return frame.groupby("event_date").apply(
-        lambda day: pd.Series(
-            {"events": day["events"].sum(), **{col: weighted_mean(day, col) for col in WEIGHTED_METRICS}}
-        )
+def derive_metrics(frame):
+    """Add per-event averages and quad-class shares, computed from (already summed) components."""
+    return frame.assign(
+        avg_tone=frame["tone_sum"] / frame["events"],
+        avg_goldstein=frame["goldstein_sum"] / frame["goldstein_events"],
+        **{
+            pct: 100 * frame[pct.removeprefix("pct_") + "_events"] / frame["events"]
+            for pct in QUAD_CLASS_LABELS
+        },
     )
 
 
-def rolling_7d(country_df):
-    """7-day rolling values for one country: events as a daily average, other metrics event-weighted."""
-    daily = country_df.set_index("event_date").sort_index().asfreq("D")
-    events = daily["events"].fillna(0)  # a missing day means zero matched events
-    events_7d = events.rolling(7, min_periods=7).sum()
+def combine_countries(frame):
+    """One row per date across all countries in `frame`: summed components, then derived metrics."""
+    return derive_metrics(frame.groupby("event_date")[COMPONENTS].sum())
 
-    out = pd.DataFrame({"events": events_7d / 7}, index=daily.index)
-    for col in WEIGHTED_METRICS:
-        weighted_sum = (daily[col] * events).fillna(0).rolling(7, min_periods=7).sum()
-        out[col] = weighted_sum / events_7d
+
+def period_totals(frame):
+    """Derived metrics for all rows of `frame` combined into one."""
+    return derive_metrics(frame[COMPONENTS].sum().to_frame().T).iloc[0]
+
+
+def rolling_7d(country_df):
+    """7-day rolling values for one country: events as a daily average, other metrics from 7-day sums."""
+    daily = country_df.set_index("event_date").sort_index().asfreq("D")
+    sums = daily[COMPONENTS].fillna(0).rolling(7, min_periods=7).sum()  # a missing day means zero events
+    out = derive_metrics(sums)
+    out["events"] = sums["events"] / 7
     return out.reset_index()
 
 
@@ -70,8 +78,8 @@ def get_client():
 
 @st.cache_data(ttl="7d")
 def load_data():
-    query = """
-        select *
+    query = f"""
+        select country, event_date, {", ".join(COMPONENTS)}
         from `open-intel-377412.gdelt_dbt_dev.gold_news_by_country_date`
     """
     df = get_client().query(query).to_dataframe()
@@ -158,7 +166,7 @@ with st.container(horizontal=True):
         ("avg_goldstein", "{:.2f}", "normal"),
         ("pct_material_conflict", "{:.1f}%", "inverse"),
     ]:
-        now, prev = weighted_mean(last_week, col), weighted_mean(prev_week, col)
+        now, prev = period_totals(last_week)[col], period_totals(prev_week)[col]
         st.metric(
             METRIC_LABELS[col],
             fmt.format(now),
@@ -168,10 +176,10 @@ with st.container(horizontal=True):
             chart_data=sparkline[col],
         )
 
-chart_df = selected
+chart_df = derive_metrics(selected)
 if smooth:
     chart_df = (
-        selected.groupby("country")[["event_date", "events", *WEIGHTED_METRICS]]
+        selected.groupby("country")[["event_date", *COMPONENTS]]
         .apply(rolling_7d)
         .reset_index(level="country")
         .dropna(subset=["events"])
