@@ -17,6 +17,7 @@ COMPONENTS = [
     "events",
     "tone_sum",
     "goldstein_sum",
+    "goldstein_events",  # events with a non-NULL Goldstein score: the denominator for avg_goldstein
     "verbal_cooperation_events",
     "material_cooperation_events",
     "verbal_conflict_events",
@@ -35,7 +36,7 @@ def derive_metrics(frame):
     """Add per-event averages and quad-class shares, computed from (already summed) components."""
     return frame.assign(
         avg_tone=frame["tone_sum"] / frame["events"],
-        avg_goldstein=frame["goldstein_sum"] / frame["events"],
+        avg_goldstein=frame["goldstein_sum"] / frame["goldstein_events"],
         **{
             pct: 100 * frame[pct.removeprefix("pct_") + "_events"] / frame["events"]
             for pct in QUAD_CLASS_LABELS
